@@ -1,0 +1,53 @@
+# Base paths
+base_dir: "/path/to/project"
+
+# Input assemblies (directory containing .fasta files)
+assemblies_dir: "/path/to/project/assemblies"
+
+# AMRFinder outputs
+amrfinder_output_dir: "/path/to/project/amrfinder_individual_reports"
+amrfinder_summary: "/path/to/project/amrfinder_summary.csv"
+# Optional: full path to the AMRFinder executable. If unset, it is taken from PATH
+# (the snakefile runs run_amrfinder.py inside the amrfinder environment).
+# amrfinder_exe: "/path/to/envs/amrfinder/bin/amrfinder"
+amrfinder_db: "/home/<user>/.local/share/mamba/envs/amrfinder/share/amrfinderplus/data/latest"
+
+pk_tsv: "/path/to/project/GAS_PK_lw_uttrekk.tsv"
+pk_simplified: "/path/to/project/snake/PK_simplified_dataset.tsv"
+
+# MLST allele-profile -> ST lookup table
+mlst_table: "/path/to/project/PK_MLST_loci_to_ST.tsv"
+
+# Folders searched (recursively) for assemblies named <SekvensID>.fasta
+sequence_search_dirs:
+  - "/path/to/sequencing_libraries/2026"
+  - "/path/to/sequencing_results"
+
+
+# PopPUNK working directory — where the database + results will live
+poppunk_dir: "/path/to/project/poppunk"
+
+# Name of the file listing assemblies (one per line)
+# This will be created by your existing 'generate_qfile' rule, or you can supply it manually
+qfile: "/path/to/project/poppunk/qfile.txt"
+
+# External clustering
+external_ref_db: "/path/to/data/GPS_v10"
+external_clusters: "/path/to/data/GPS_v10/GPS_v10_external_clusters.csv"
+
+# Merging metadata for final mega-party
+microreact_out: "/path/to/project/poppunk/microreact/microreact_microreact_clusters.csv"
+external_clusters_out: "/path/to/project/poppunk/external_assign/external_assign_external_clusters.csv"
+# amrFinder output defined above
+# pk_simplified defined above
+microreact_output_merged: "/path/to/project/poppunk/microreact/microreact_all_merged_metadata.csv"
+
+# Model parameters
+threads: 8
+min_k: 15
+max_k: 35
+organism: "Streptococcus_pneumoniae"
+
+# Micromamba / Conda environments
+snakemake_env: "snakemake_env"
+poppunk_env: "poppunk"

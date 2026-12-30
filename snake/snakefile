@@ -1,0 +1,208 @@
+########################################
+# PopPUNK + PK Dashboard Snakefile
+# Author: [Your Name]
+# Date: 2025-11-10
+#
+# Description:
+#   This pipeline runs PopPUNK clustering, Microreact export,
+#   external clustering, AMRFinder, and metadata merging for PK genomes.
+########################################
+
+import yaml
+
+# ─────────────────────────────────────────────
+# Load configuration
+# ─────────────────────────────────────────────
+with open("config.yaml", "r") as f:
+    config = yaml.safe_load(f)
+
+
+# ─────────────────────────────────────────────
+# Final target rule — build everything
+# ─────────────────────────────────────────────
+rule all:
+    input:
+        # Ensure PopPUNK DB built and merged metadata ready
+        f"{config['poppunk_dir']}/poppunk_db.done",
+        config["microreact_output_merged"]
+
+
+# ─────────────────────────────────────────────
+# Extract simplified PK dataset
+# ─────────────────────────────────────────────
+rule extract_pk_data:
+    input:
+        pk_tsv=config["pk_tsv"],
+        mlst_table=config["mlst_table"]
+    output:
+        config["pk_simplified"]
+    shell:
+        "python extract_pk_from_LW.py config.yaml"
+
+
+# ─────────────────────────────────────────────
+# Retrieve sequences (e.g., download or copy)
+# ─────────────────────────────────────────────
+rule retrieve_sequences:
+    input:
+        config["pk_simplified"]
+    output:
+        "retrieved_sequences.done"
+    shell:
+        "python retrieve_new_sequences.py config.yaml && touch {output}"
+
+
+# ─────────────────────────────────────────────
+# Generate qfile listing assemblies for PopPUNK
+# ─────────────────────────────────────────────
+rule generate_qfile:
+    input:
+        "retrieved_sequences.done"
+    output:
+        config["qfile"]
+    params:
+        snakemake_env=config["snakemake_env"]
+    shell:
+        r"""
+        mkdir -p $(dirname {output})
+        micromamba run -n {params.snakemake_env} python generate_qfile_for_PP.py config.yaml
+        """
+
+
+# ─────────────────────────────────────────────
+# Run AMRFinderPlus — skipped if summary exists
+# ─────────────────────────────────────────────
+import glob
+
+def list_assemblies(wildcards):
+    return glob.glob(os.path.join(config["assemblies_dir"], "*.fasta"))
+
+rule amrfinder:
+    """
+    Run AMRFinderPlus on retrieved sequences.
+    Reruns whenever any assembly file is newer than the summary
+    (e.g. new assemblies added), since run_amrfinder.py itself
+    skips samples that already have a report.
+    """
+    input:
+        sequences="retrieved_sequences.done",
+        configfile="config.yaml",
+        assemblies=list_assemblies
+    output:
+        summary=config["amrfinder_summary"]
+    shell:
+        r"""
+        echo "🔍 Running AMRFinderPlus..."
+        micromamba run -n amrfinder python run_amrfinder.py {input.configfile}
+        echo "✅ AMRFinder summary written to {output.summary}"
+        """
+
+# ─────────────────────────────────────────────
+# Build and fit PopPUNK model
+# ─────────────────────────────────────────────
+rule fit_poppunk_model:
+    input:
+        qfile=config["qfile"]
+    output:
+        db_done=f"{config['poppunk_dir']}/poppunk_db.done"
+    params:
+        env=config["poppunk_env"],
+        dir=config["poppunk_dir"],
+        threads=config.get("threads", 8)
+    shell:
+        r"""
+        micromamba run -n {params.env} poppunk --create-db \
+            --r-files {input.qfile} \
+            --output {params.dir}/poppunk_db \
+            --threads {params.threads}
+
+        micromamba run -n {params.env} poppunk --fit-model bgmm \
+            --ref-db {params.dir}/poppunk_db \
+            --output {params.dir}/poppunk_db \
+            --K 4
+
+        touch {output.db_done}
+        """
+
+
+# ─────────────────────────────────────────────
+# Export PopPUNK results to Microreact format
+# ─────────────────────────────────────────────
+rule poppunk_visualisation:
+    """
+    Export PopPUNK results for visualization in Microreact.
+    """
+    input:
+        db_done=f"{config['poppunk_dir']}/poppunk_db.done"
+    output:
+        microreact_csv=config["microreact_out"]
+    params:
+        env=config["poppunk_env"],
+        dir=config["poppunk_dir"]
+    shell:
+        r"""
+        echo "🌐  [PopPUNK] Exporting Microreact visualization files..."
+        mkdir -p {params.dir}/microreact
+
+        micromamba run -n {params.env} poppunk_visualise \
+            --ref-db {params.dir}/poppunk_db \
+            --output {params.dir}/microreact \
+            --overwrite \
+            --microreact
+
+        echo "✅  Microreact files ready: {output.microreact_csv}"
+        """
+
+
+# ─────────────────────────────────────────────
+# Assign isolates to GPS reference clusters
+# ─────────────────────────────────────────────
+rule poppunk_external_clustering:
+    input:
+        qfile=config["qfile"]
+    output:
+        assigned=config["external_clusters_out"]
+    params:
+        env=config["poppunk_env"],
+        ref_db=config["external_ref_db"],
+        ref_clusters=config["external_clusters"],
+        out_dir=f"{config['poppunk_dir']}/external_assign"
+    shell:
+        r"""
+        echo "🔗  [PopPUNK] Assigning query genomes to GPS reference clusters..."
+        mkdir -p {params.out_dir}
+
+        micromamba run -n {params.env} poppunk_assign \
+            --db {params.ref_db} \
+            --external-clustering {params.ref_clusters} \
+            --query {input.qfile} \
+            --output {params.out_dir}
+
+        mv {params.out_dir}/*_clusters.csv {output.assigned} || true
+        echo "✅  External clustering complete: {output.assigned}"
+        """
+
+
+# ─────────────────────────────────────────────
+# Merge metadata (Microreact + PK + external + AMR)
+# ─────────────────────────────────────────────
+rule merge_metadata:
+    """
+    Merge Microreact output with external cluster assignments, PK metadata, and AMR results.
+    """
+    input:
+        microreact=config["microreact_out"],
+        external_clusters=config["external_clusters_out"],
+        pk_simplified=config["pk_simplified"],
+        amrfinder_summary=config["amrfinder_summary"],
+        db_done=f"{config['poppunk_dir']}/poppunk_db.done"
+    output:
+        merged=config["microreact_output_merged"]
+    shell:
+        r"""
+        echo "🔗  [PopPUNK] Merging metadata (Microreact + PK + external + AMR)..."
+        python merge_metadata.py config.yaml
+
+        echo "✅  [PopPUNK] Merged metadata written to:"
+        echo "   {output.merged}"
+        """

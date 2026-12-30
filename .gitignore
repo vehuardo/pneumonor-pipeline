@@ -1,0 +1,14 @@
+# Whitelist: ignore everything, then allow specific files
+*
+!*/
+!.gitignore
+!README.md
+!LICENSE
+!docs/**
+!snake/snakefile
+!snake/*.py
+!snake/config.example.yaml
+!snake/dag.png
+!R_analyses/*.Rmd
+!Pipeline_description/*.pdf
+!PK_MLST_loci_to_ST.tsv
